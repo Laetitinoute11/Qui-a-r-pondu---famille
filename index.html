@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qui a répondu ? – Spécial Famille</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#25233a;background:#f5f3ff}
+*{box-sizing:border-box}body{margin:0;padding:20px;min-height:100vh;background:linear-gradient(145deg,#f5f3ff,#fff7ed)}
+main{max-width:680px;margin:auto}.brand{text-align:center;margin:10px 0 22px}.brand .emoji{font-size:42px}
+h1{font-size:clamp(28px,6vw,42px);margin:0;color:#5636a5}.sub{color:#69647b;margin-top:5px}
+.card{background:white;border:1px solid #e8e3f5;border-radius:22px;padding:22px;margin:14px 0;box-shadow:0 8px 30px #4c2b8110}
+h2{margin:0 0 14px;font-size:21px}label{display:block;font-weight:650;margin:12px 0 6px}
+input,textarea{width:100%;padding:13px;border:1px solid #d8d1e8;border-radius:12px;font:inherit;background:#fff}
+textarea{min-height:130px;resize:vertical}button{border:0;border-radius:13px;padding:13px 17px;font:inherit;font-weight:700;background:#6845bd;color:white;cursor:pointer;width:100%;margin-top:12px}
+button.secondary{background:#eee9fa;color:#4f378b}button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.pill{display:inline-block;background:#eee9fa;color:#553b94;border-radius:99px;padding:5px 11px;font-size:13px;font-weight:700}
+.muted{color:#777187}.player{padding:10px 12px;background:#faf9fd;border-radius:12px;margin:7px 0;display:flex;justify-content:space-between}
+.answer{border:1px solid #e7e1f1;padding:15px;border-radius:15px;margin:10px 0;background:#fff}
+.answer p{margin:0 0 10px;font-size:17px}.choice{display:block;width:100%;text-align:left;background:#f1edfa;color:#392a61;margin:6px 0}
+.choice.selected{outline:2px solid #6845bd;background:#e4dcf8}
+.notice{padding:12px;border-radius:12px;background:#fff2d9;color:#704b00;margin:10px 0}.hidden{display:none!important}
+.topline{display:flex;justify-content:space-between;align-items:center;gap:10px}
+ol{padding-left:22px}.small{font-size:13px}.center{text-align:center}
+</style></head>
+<body><main>
+<header class="brand"><div class="emoji">🎭</div><h1>QUI A RÉPONDU ?</h1><div class="sub">Spécial Famille · Le jeu des réponses anonymes</div></header>
+<div id="notice" class="notice hidden"></div>
+<section id="home" class="card">
+<h2>Créer une partie</h2>
+<label>Ton prénom ou pseudo</label><input id="hostName" maxlength="24" placeholder="Ex. Camille">
+<label>Tes questions (une par ligne)</label>
+<textarea id="questions">Quelle est la plus grosse bêtise que tu aies faite ?
+Quel est ton talent le plus inutile ?
+Si tu pouvais partir n'importe où demain, où irais-tu ?
+Quelle expression dis-tu tout le temps ?
+Quel est le plat que tu pourrais manger tous les jours ?</textarea>
+<button id="create">Créer la partie</button>
+<div style="height:18px"></div><hr style="border:0;border-top:1px solid #eee">
+<h2 style="margin-top:18px">Rejoindre une partie</h2>
+<label>Code de la partie</label><input id="joinCode" maxlength="6" placeholder="ABC123">
+<label>Ton prénom ou pseudo</label><input id="joinName" maxlength="24" placeholder="Ton prénom">
+<button class="secondary" id="join">Rejoindre</button>
+</section>
+<section id="game" class="hidden">
+<div class="card">
+<div class="topline"><span class="pill" id="codePill"></span><span class="pill" id="roundPill"></span></div>
+<h2 id="phaseTitle" style="margin-top:15px"></h2><p id="phaseText" class="muted"></p>
+<div id="questionBox" class="answer hidden"></div>
+<div id="players"></div>
+<div id="hostActions"></div>
+</div>
+<div id="actionCard" class="card hidden"></div>
+</section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket=io();
+let myId=null, roomCode=null, latest=null, selectedVotes={}, myVoteSubmitted=false;
+const $=id=>document.getElementById(id);
+function notice(msg){$('notice').textContent=msg;$('notice').classList.remove('hidden')}
+function clearNotice(){$('notice').classList.add('hidden')}
+function enter(data){roomCode=data.code;myId=data.playerId;$('home').classList.add('hidden');$('game').classList.remove('hidden');$('codePill').textContent='CODE : '+roomCode;clearNotice()}
+$('create').onclick=()=>socket.emit('createRoom',{name:$('hostName').value,questions:$('questions').value.split('\n')});
+$('join').onclick=()=>socket.emit('joinRoom',{name:$('joinName').value,code:$('joinCode').value});
+socket.on('joined',enter);
+socket.on('notice',n=>notice(n.message));
+socket.on('answerSaved',()=>notice('Ta réponse est enregistrée et reste secrète. En attente des autres joueurs…'));
+socket.on('voteSaved',()=>notice('Ton vote est enregistré et reste secret. En attente des autres votes…'));
+socket.on('state',render);
+function render(s){
+ latest=s;clearNotice();$('codePill').textContent='CODE : '+s.code;
+ $('roundPill').textContent=s.phase==='lobby'?'Salon':(s.phase==='finished'?'Terminé':`Question ${s.round+1}/${s.totalRounds}`);
+ $('players').innerHTML='<h2>Joueurs ('+s.players.length+')</h2>'+s.players.map(p=>`<div class="player"><span>${esc(p.name)} ${p.id===myId?'(toi)':''}</span><span>${p.score} pts ${p.connected?'':'· déconnecté'}</span></div>`).join('');
+ $('hostActions').innerHTML='';$('actionCard').classList.add('hidden');$('questionBox').classList.add('hidden');
+ const me=s.players.find(p=>p.id===myId), isHost=s.hostId===myId;
+ const titles={lobby:'La famille est-elle au complet ?',answering:'À toi de répondre !',voting:'Qui se cache derrière ces réponses ?',results:'Révélation !',finished:'Partie terminée 🎉'};
+ const texts={lobby:'Partage le code avec les autres joueurs. Tu joues aussi : tes réponses seront cachées comme celles des autres.',answering:'Écris ta réponse sur ton téléphone. Personne, pas même l’organisateur, ne peut la consulter avant la révélation.',voting:'Lis chaque réponse et choisis son auteur. Tu ne peux pas voter pour toi-même. Les votes sont cachés jusqu’à la fin.',results:'Les réponses et les votes sont maintenant révélés à tout le monde.',finished:'Voici le classement final de la partie.'};
+ $('phaseTitle').textContent=titles[s.phase];$('phaseText').textContent=texts[s.phase];
+ if(s.phase==='lobby'){
+   $('questionBox').classList.remove('hidden');$('questionBox').textContent='Code à partager : '+s.code;
+   if(isHost){$('hostActions').innerHTML='<button id="start">Lancer la partie</button><p class="small muted">Il faut au moins 3 joueurs pour commencer.</p>'; $('start').onclick=()=>socket.emit('startGame')}
+ } else if(s.phase==='answering'){
+   $('questionBox').classList.remove('hidden');$('questionBox').textContent=s.question;
+   const answeredCount=window._answeredCount||0;
+   $('actionCard').classList.remove('hidden');
+   $('actionCard').innerHTML='<label>Ta réponse (300 caractères maximum)</label><textarea id="answerText" maxlength="300" placeholder="Écris ta réponse ici…"></textarea><button id="sendAnswer">Envoyer ma réponse secrètement</button><p class="small muted">Une fois envoyée, ta réponse ne peut plus être modifiée.</p>';
+   $('sendAnswer').onclick=()=>{socket.emit('submitAnswer',{text:$('answerText').value});$('sendAnswer').disabled=true;$('answerText').disabled=true};
+   if(window._answeredRound===s.round){$('sendAnswer').disabled=true;$('answerText').disabled=true;$('answerText').placeholder='Réponse déjà envoyée.'}
+ } else if(s.phase==='voting'){
+   $('actionCard').classList.remove('hidden');
+   if(window._votedRound===s.round){$('actionCard').innerHTML='<p>✅ Ton bulletin est enregistré. Les votes restent secrets jusqu’à la clôture.</p>';return}
+   selectedVotes={};
+   $('actionCard').innerHTML='<p class="muted">Pour chaque réponse, choisis la personne qui, selon toi, l’a écrite.</p>'+s.answers.map((a,i)=>`<div class="answer"><p><b>Réponse ${i+1}</b><br>${esc(a.text)}</p><div id="opts-${a.id}"></div></div>`).join('')+'<button id="sendVotes">Valider tous mes votes</button>';
+   s.answers.forEach(a=>{
+     const opts=s.players.filter(p=>p.id!==myId);
+     $('opts-'+a.id).innerHTML=opts.map(p=>`<button class="choice" data-answer="${a.id}" data-player="${p.id}">${esc(p.name)}</button>`).join('');
+   });
+   document.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{
+     const aid=b.dataset.answer;selectedVotes[aid]=b.dataset.player;
+     document.querySelectorAll(`[data-answer="${aid}"]`).forEach(x=>x.classList.toggle('selected',x===b));
+   });
+   $('sendVotes').onclick=()=>{
+     if(s.answers.some(a=>!selectedVotes[a.id]))return notice('Choisis un auteur pour chaque réponse.');
+     socket.emit('submitVotes',{votes:selectedVotes});window._votedRound=s.round;$('sendVotes').disabled=true;
+   };
+ } else if(s.phase==='results'){
+   $('actionCard').classList.remove('hidden');
+   $('actionCard').innerHTML='<h2>Les réponses dévoilées</h2>'+s.results.answers.map((a,i)=>`<div class="answer"><p>${esc(a.text)}</p><b>✍️ ${esc(a.authorName)}</b><div class="small muted">${a.correctVotes} bonne(s) réponse(s)</div></div>`).join('')+'<h2>🏆 Classement</h2><ol>'+s.results.leaderboard.map(p=>`<li>${esc(p.name)} — <b>${p.score} pts</b></li>`).join('')+'</ol>';
+   if(isHost){$('hostActions').innerHTML='<button id="next">'+(s.round+1>=s.totalRounds?'Terminer la partie':'Question suivante')+'</button>';$('next').onclick=()=>socket.emit('nextRound')}
+ } else if(s.phase==='finished'){
+   $('actionCard').classList.remove('hidden');
+   $('actionCard').innerHTML='<h2>🏆 Classement final</h2><ol>'+s.players.sort((a,b)=>b.score-a.score).map(p=>`<li>${esc(p.name)} — <b>${p.score} pts</b></li>`).join('')+'</ol><p class="center">Merci d’avoir joué ! ❤️</p>';
+ }
+}
+socket.on('answerSaved',()=>{if(latest)window._answeredRound=latest.round});
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+</script></body></html>
